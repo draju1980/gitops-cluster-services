@@ -1,149 +1,193 @@
+repositories:
+- name: grafana
+  url: https://grafana.github.io/helm-charts
 ---
 releases:
-  - name: metrics-server
-    namespace: kube-system
-    forceNamespace: kube-system
-    chart: metrics-server/metrics-server
-    version: 3.13.0
-
-  # SecretStore for monitoring namespace to access Vault secrets
-  - name: monitoring-secretstore
+  # Alloy Configuration ConfigMap (created first to avoid volume mount issues)
+  - name: alloy-config-map
     namespace: monitoring
     forceNamespace: monitoring
-    chart: "git::https://github.com/531001/helm-charts.git@raw?ref=main"
+    chart: "git::https://github.com/draju1980/helm-charts.git@raw?ref=master"
     values:
       - resources:
-          - apiVersion: external-secrets.io/v1beta1
-            kind: SecretStore
+          - apiVersion: v1
+            kind: ConfigMap
             metadata:
-              name: vault
+              name: alloy-config
               namespace: monitoring
-            spec:
-              provider:
-                vault:
-                  server: {{ requiredEnv "VAULT_ADDR" | quote }}
-                  path: {{ .Values.externalVault.path | default "secret" | quote }}
-                  version: {{ .Values.externalVault.version | default "v2" | quote }}
-                  auth:
-                    tokenSecretRef:
-                      name: external-secrets-vault-token
-                      namespace: external-secrets
-                      key: token
+            data:
+              config.alloy: |
+                logging {
+                  level  = "info"
+                  format = "json"
+                }
 
-          # ExternalSecret to pull Grafana Cloud credentials from Vault
-          - apiVersion: external-secrets.io/v1beta1
-            kind: ExternalSecret
+                discovery.kubernetes "nodes" {
+                  role = "node"
+                }
+
+                discovery.kubernetes "services" {
+                  role = "service"
+                }
+
+                discovery.kubernetes "endpoints" {
+                  role = "endpoints"
+                }
+
+                discovery.kubernetes "pods" {
+                  role = "pod"
+                }
+
+                // Prometheus Metrics Collection
+                prometheus.scrape "kubernetes_pods" {
+                  targets = discovery.kubernetes.pods.targets
+                  forward_to = [prometheus.relabel.add_cluster_label.receiver]
+                  job_name = "kubernetes-pods"
+                  scrape_interval = "30s"
+                  scrape_timeout = "10s"
+                }
+
+                prometheus.scrape "kubernetes_nodes" {
+                  targets = discovery.kubernetes.nodes.targets
+                  forward_to = [prometheus.relabel.add_cluster_label.receiver]
+                  job_name = "kubernetes-nodes"
+                  scrape_interval = "30s"
+                  scrape_timeout = "10s"
+                  bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+                  tls_config {
+                    ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+                  }
+                }
+
+                prometheus.scrape "kubernetes_services" {
+                  targets = discovery.kubernetes.services.targets
+                  forward_to = [prometheus.relabel.add_cluster_label.receiver]
+                  job_name = "kubernetes-services"
+                  scrape_interval = "30s"
+                  scrape_timeout = "10s"
+                }
+
+                // Cloudflare Tunnel & Connector Metrics
+                discovery.kubernetes "cloudflare_endpoints" {
+                  role = "endpoints"
+                  namespaces {
+                    names = ["cloudflare"]
+                  }
+                }
+
+                prometheus.scrape "cloudflare_tunnel" {
+                  targets = discovery.kubernetes.cloudflare_endpoints.targets
+                  forward_to = [prometheus.relabel.add_cluster_label.receiver]
+                  job_name = "cloudflare-tunnel"
+                  scrape_interval = "30s"
+                  scrape_timeout = "10s"
+                }
+
+                // Drop high-cardinality metrics and add cluster name label
+                prometheus.relabel "add_cluster_label" {
+                  forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+                  rule {
+                    action = "drop"
+                    source_labels = ["__name__"]
+                    regex = "kubelet_volume_stats_used_bytes|kubelet_volume_stats_capacity_bytes"
+                  }
+                  rule {
+                    action = "replace"
+                    target_label = "cluster"
+                    replacement = "{{ .Values.clusterName | default "default" }}"
+                  }
+                }
+
+                // Forward metrics to Grafana Cloud
+                prometheus.remote_write "grafana_cloud" {
+                  endpoint {
+                    url = "{{ dig "grafanaCloud" "prometheus" "url" "" .Values }}"
+                    basic_auth {
+                      username = "{{ dig "grafanaCloud" "prometheus" "username" "" .Values }}"
+                      password = env("GRAFANA_CLOUD_TOKEN")
+                    }
+                  }
+                }
+
+                // Logs Collection
+                loki.source.kubernetes "pod_logs" {
+                  targets = discovery.kubernetes.pods.targets
+                  forward_to = [loki.process.logs.receiver]
+                }
+
+                loki.process "logs" {
+                  stage.label_drop {
+                    values = ["__meta_kubernetes_pod_label_app_kubernetes_io_version", "__meta_kubernetes_pod_label_app_kubernetes_io_part_of"]
+                  }
+                  forward_to = [loki.write.grafana_cloud.receiver]
+                }
+
+                loki.write "grafana_cloud" {
+                  endpoint {
+                    url = "{{ dig "grafanaCloud" "loki" "url" "" .Values }}"
+                    basic_auth {
+                      username = "{{ dig "grafanaCloud" "loki" "username" "" .Values }}"
+                      password = env("GRAFANA_CLOUD_TOKEN")
+                    }
+                  }
+                }
+
+  # Grafana Cloud Alloy Agent
+  - name: grafana-alloy
+    namespace: monitoring
+    forceNamespace: monitoring
+    chart: grafana/alloy
+    version: 1.16.0
+    needs:
+      - monitoring/alloy-config-map
+    values:
+      - alloy:
+          stabilityLevel: "generally-available"
+          loglevel: info
+          configMap:
+            create: false
+            name: alloy-config
+          extraEnv:
+            - name: GRAFANA_CLOUD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-cloud-credentials
+                  key: token
+
+        rbac:
+          create: true
+        serviceAccount:
+          create: true
+        podSecurityPolicy:
+          create: false
+        priorityClassName: system-cluster-critical
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+          - key: node-role.kubernetes.io/master
+            operator: Exists
+            effect: NoSchedule
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+
+  # Kubernetes Secret with Grafana Cloud credentials from Vault
+  - name: grafana-cloud-secret
+    namespace: monitoring
+    forceNamespace: monitoring
+    chart: "git::https://github.com/draju1980/helm-charts.git@raw?ref=master"
+    values:
+      - resources:
+          - apiVersion: v1
+            kind: Secret
             metadata:
               name: grafana-cloud-credentials
               namespace: monitoring
-            spec:
-              refreshInterval: 1h
-              secretStoreRef:
-                name: vault
-                kind: SecretStore
-              target:
-                name: grafana-cloud-credentials
-                creationPolicy: Owner
-              data:
-                - secretKey: username
-                  remoteRef:
-                    key: gitops/{{ .Values.environment | default "dev" }}/grafana-cloud
-                    property: username
-                - secretKey: password
-                  remoteRef:
-                    key: gitops/{{ .Values.environment | default "dev" }}/grafana-cloud
-                    property: password
-                - secretKey: url
-                  remoteRef:
-                    key: gitops/{{ .Values.environment | default "dev" }}/grafana-cloud
-                    property: url
-
-  # Grafana k8s-monitoring for comprehensive Kubernetes observability
-  - name: grafana-cloud-k8s-monitoring
-    namespace: monitoring
-    forceNamespace: monitoring
-    chart: grafana/k8s-monitoring
-    version: 1.9.0
-    needs:
-      - monitoring/monitoring-secretstore
-    values:
-      - cluster:
-          name: {{ .Values.clusterName | quote }}
-
-        # Remote write configuration for Grafana Cloud Prometheus
-        remoteWrite:
-          - url: https://prometheus-blocks-prod-us-central1.grafana.net/api/prom/push
-            basicAuth:
-              username:
-                name: grafana-cloud-credentials
-                key: username
-              password:
-                name: grafana-cloud-credentials
-                key: password
-
-        # Grafana Loki log aggregation configuration
-        logs:
-          enabled: true
-          cluster_events:
-            enabled: true
-          pod_logs:
-            enabled: true
-
-        loki:
-          enabled: true
-          clients:
-            - url: https://logs-prod-us-central1.grafana.net/loki/api/v1/push
-              basicAuth:
-                username:
-                  name: grafana-cloud-credentials
-                  key: username
-                password:
-                  name: grafana-cloud-credentials
-                  key: password
-
-        # Alloy configuration for metrics and traces collection
-        alloy:
-          remoteConfig:
-            enabled: false  # Set to true if using Grafana Agent config management
-
-        # Collectors configuration
-        collectors:
-          node-exporter:
-            enabled: true
-          kube-state-metrics:
-            enabled: true
-          opencost:
-            enabled: false
-          prometheus-operator:
-            enabled: false
-
-        # Service discovery presets
-        logging:
-          level: {{ .Values.agent.logLevel | default "info" | quote }}
-
-  # Optional: Prometheus Operator for advanced monitoring scenarios
-  - name: kube-prometheus-stack
-    namespace: monitoring
-    forceNamespace: monitoring
-    chart: prometheus-community/kube-prometheus-stack
-    version: 65.0.0
-    installed: false  # Set to true if you need Prometheus Operator
-    values:
-      - prometheus:
-          enabled: false  # Disabled as we use Grafana Cloud
-        alertmanager:
-          enabled: false
-        grafana:
-          enabled: false
-        kubeApiServer:
-          enabled: true
-        kubeControllerManager:
-          enabled: false
-        kubeEtcd:
-          enabled: false
-        kubeSchedulerAlerting:
-          enabled: false
-        kubeProxy:
-          enabled: false
-        kubeStateMetrics:
-          enabled: false  # Managed by k8s-monitoring
+            type: Opaque
+            stringData:
+              token: {{ dig "grafanaCloud" "token" "changeme" .Values | quote }}

@@ -1,3 +1,6 @@
+repositories:
+- name: argoproj
+  url: https://argoproj.github.io/argo-helm
 ---
 releases:
   - name: argo-cd
@@ -9,22 +12,20 @@ releases:
       - global:
           logging:
             level: info
-          domain: argo-cd.{{ .Values.clusterName }}.{{ .Values.domain }}
+          domain: argo-cd-{{ .Values.clusterName }}.{{ .Values.domain }}
         notifications:
-          enabled: {{ .Values.argocd.notifications.enabled }}
-          argocdUrl: https://argo-cd.{{ .Values.clusterName }}.{{ .Values.domain }}
+          enabled: false
+          argocdUrl: https://argo-cd-{{ .Values.clusterName }}.{{ .Values.domain }}
         configs:
           secret:
-            argocdServerAdminPassword: {{ .Values.argocd.adminpasswordhashed }}
+            argocdServerAdminPassword: {{ .Values.argocd.adminpasswordhashed | quote }}
             argocdServerAdminPasswordMtime: "2024-01-01T00:00:00Z"
           repositories:
-            - url: https://github.com/531001/gitops-{{ .Values.clusterName }}.git
+            - url: https://github.com/draju1980/gitops-{{ .Values.clusterName }}.git
               name: gitops-{{ .Values.clusterName }}
               project: default
               type: git
-              username: git
-              password: {{ .Values.github.accesstoken }}
-            - url: https://github.com/531001/helm-charts.git
+            - url: https://github.com/draju1980/helm-charts.git
               name: helm-charts
               project: default
               type: git
@@ -37,7 +38,7 @@ releases:
           ingress:
             enabled: true
             ingressClassName: cloudflare-tunnel
-            hostname: argo-cd.{{ .Values.clusterName }}.{{ .Values.domain }}
+            hostname: argo-cd-{{ .Values.clusterName }}.{{ .Values.domain }}
             annotations:
               nginx.ingress.kubernetes.io/force-ssl-redirect: "false"
               nginx.ingress.kubernetes.io/ssl-redirect: "false"
@@ -59,14 +60,14 @@ releases:
               env:
                 - name: HELMFILE_EXPERIMENTAL
                   value: "true"
+                - name: GODEBUG
+                  value: "http2client=0"
                 - name: VAULT_ADDR
                   value: {{ requiredEnv "VAULT_ADDR" | quote }}
                 - name: VAULT_TOKEN
                   value: {{ requiredEnv "VAULT_TOKEN" | quote }}
-                - name: GITHUB_TOKEN
-                  value: {{ .Values.github.accesstoken }}
                 - name: HELMFILE_CACHE_CLEANUP
-                  value: "true"
+                  value: "false"
               volumeMounts:
                 - name: var-files
                   mountPath: /var/run/argocd
@@ -84,8 +85,8 @@ releases:
             namespace: argo-cd
             project: default
             source:
-              repoURL: https://github.com/531001/gitops-{{ .Values.clusterName }}.git
-              targetRevision: main
+              repoURL: https://github.com/draju1980/gitops-{{ .Values.clusterName }}.git
+              targetRevision: master
               path: .
               directory:
                 recurse: true

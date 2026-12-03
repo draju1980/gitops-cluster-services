@@ -1,3 +1,7 @@
+repositories:
+- name: strrl.dev
+  url: https://helm.strrl.dev
+---
 releases:
   - name: cloudflare-tunnel-ingress-controller
     namespace: cloudflare
@@ -14,4 +18,4 @@ releases:
           replicaCount: {{ .Values.ingressController.cloudflared.replicaCount }}
           protocol: {{ .Values.ingressController.cloudflared.protocol }}
         cloudflaredServiceMonitor:
-          create: true
+          create: false

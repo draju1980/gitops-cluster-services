@@ -1,6 +1,6 @@
 releases:
   - name: namespaces
-    chart: "git::https://github.com/531001/helm-charts.git@raw?ref=main"
+    chart: "git::https://github.com/draju1980/helm-charts.git@raw?ref=master"
     values:
       - resources:
           - apiVersion: v1
@@ -15,15 +15,3 @@ releases:
             kind: Namespace
             metadata:
               name: cloudflare
-          - apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: vault
-          - apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: external-secrets
-          - apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: external-dns

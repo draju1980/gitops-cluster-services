@@ -1,0 +1,235 @@
+repositories:
+  - name: datadog
+    url: https://helm.datadoghq.com
+---
+releases:
+  # Datadog Operator - manages DatadogAgent lifecycle
+  - name: datadog-operator
+    namespace: datadog
+    forceNamespace: datadog
+    chart: datadog/datadog-operator
+    version: 1.5.0  # Update to latest version as needed
+    values:
+      - replicaCount: 2
+        rbac:
+          create: true
+        serviceAccount:
+          create: true
+          name: datadog-operator
+        podSecurityPolicy:
+          create: false
+        priorityClassName: system-cluster-critical
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+          - key: node-role.kubernetes.io/master
+            operator: Exists
+            effect: NoSchedule
+
+  # Kubernetes Secret with Datadog API Key from Vault
+  - name: datadog-secret
+    namespace: datadog
+    forceNamespace: datadog
+    chart: "git::https://github.com/draju1980/helm-charts.git@raw?ref=master"
+    needs:
+      - datadog/datadog-operator
+    values:
+      - resources:
+          - apiVersion: v1
+            kind: Secret
+            metadata:
+              name: datadog-secret
+              namespace: datadog
+            type: Opaque
+            stringData:
+              api-key: {{ dig "datadog" "apiKey" "changeme" .Values | quote }}
+
+  # DatadogAgent Custom Resource
+  # Deploys the full Datadog Agent stack with all features
+  - name: datadog-agent
+    namespace: datadog
+    forceNamespace: datadog
+    chart: "git::https://github.com/draju1980/helm-charts.git@raw?ref=master"
+    needs:
+      - datadog/datadog-secret
+    values:
+      - resources:
+          - kind: DatadogAgent
+            apiVersion: datadoghq.com/v2alpha1
+            metadata:
+              name: datadog
+              namespace: datadog
+              annotations:
+                agent.datadoghq.com/private-action-runner-enabled: "true"
+                agent.datadoghq.com/private-action-runner-split-enabled: "true"
+                agent.datadoghq.com/private-action-runner-configdata: |
+                  private_action_runner:
+                    enabled: true
+                    self_enroll: true
+                    api_key_only_enrollment: true
+                    actions_allowlist:
+                      - com.datadoghq.script.runPredefinedScript
+                cluster-agent.datadoghq.com/private-action-runner-enabled: "true"
+                cluster-agent.datadoghq.com/private-action-runner-configdata: |
+                  private_action_runner:
+                    enabled: true
+                    self_enroll: true
+                    api_key_only_enrollment: true
+                    actions_allowlist:
+                      - com.datadoghq.script.runPredefinedScript
+                agent.datadoghq.com/appsec.injector.enabled: "true"
+            spec:
+              global:
+                clusterName: {{ .Values.clusterName | default "default" | quote }}
+                site: {{ dig "datadog" "site" "datadoghq.com" .Values | quote }}
+                credentials:
+                  apiSecret:
+                    secretName: datadog-secret
+                    keyName: api-key
+                tags:
+                  - "env:{{ .Values.clusterName }}"
+                  - "platform:kubernetes"
+
+              features:
+                # Cluster Checks enable agent to run checks on the entire cluster
+                clusterChecks:
+                  enabled: true
+
+                # Orchestrator Explorer shows all Kubernetes resources
+                orchestratorExplorer:
+                  enabled: true
+
+                # APM Instrumentation - automatic library injection for traces
+                apm:
+                  instrumentation:
+                    enabled: true
+                    targets:
+                      - name: default-target
+                        ddTraceVersions:
+                          java: "1"
+                          python: "4"
+                          js: "6"
+                          php: "1"
+                          dotnet: "3"
+                          ruby: "2"
+                        ddTraceConfigs:
+                          - name: DD_PROFILING_ENABLED
+                            value: "auto"
+                          - name: DD_DATA_STREAMS_ENABLED
+                            value: "true"
+                          - name: DD_RUM_ENABLED
+                            value: {{ dig "datadog" "rum" "enabled" "false" .Values | quote }}
+                          {{- if dig "datadog" "rum" "applicationId" "" .Values }}
+                          - name: DD_RUM_APPLICATION_ID
+                            value: {{ dig "datadog" "rum" "applicationId" "" .Values | quote }}
+                          - name: DD_RUM_CLIENT_TOKEN
+                            value: {{ dig "datadog" "rum" "clientToken" "" .Values | quote }}
+                          - name: DD_RUM_REMOTE_CONFIGURATION_ID
+                            value: {{ dig "datadog" "rum" "remoteConfigId" "" .Values | quote }}
+                          {{- end }}
+                          - name: DD_RUM_SITE
+                            value: {{ dig "datadog" "site" "datadoghq.com" .Values | quote }}
+
+                # Log Collection from all containers
+                logCollection:
+                  enabled: true
+                  containerCollectAll: true
+
+                # OpenTelemetry Collector for receiving traces
+                otelCollector:
+                  enabled: true
+                  ports:
+                    - containerPort: 4317
+                      hostPort: 4317
+                      name: "otel-grpc"
+                    - containerPort: 4318
+                      hostPort: 4318
+                      name: "otel-http"
+
+                # Application Security Management - threat detection
+                asm:
+                  threats:
+                    enabled: true
+
+                # Cloud Workload Security - runtime threat detection
+                cws:
+                  enabled: true
+
+                # Cloud Security Posture Management - compliance scanning
+                cspm:
+                  enabled: true
+
+                # Software Bill of Materials - vulnerability scanning
+                sbom:
+                  enabled: true
+                  containerImage:
+                    enabled: true
+                  host:
+                    enabled: true
+
+                # Universal Service Monitoring - automatic service dependencies
+                usm:
+                  enabled: true
+
+                # Network Performance Monitoring - network traffic analysis
+                npm:
+                  enabled: true
+
+                # Live Process Collection
+                liveProcessCollection:
+                  enabled: true
+
+                # Workload Autoscaling - resource optimization
+                autoscaling:
+                  workload:
+                    enabled: true
+
+                # Event Collection
+                eventCollection:
+                  unbundleEvents: true
+
+              # Agent configuration
+              agent:
+                image:
+                  name: gcr.io/datadoghq/agent:7.56.0
+                rbac:
+                  create: true
+                priorityClassName: system-node-critical
+                resources:
+                  requests:
+                    cpu: 200m
+                    memory: 256Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+                tolerations:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+                    effect: NoSchedule
+                  - key: node-role.kubernetes.io/master
+                    operator: Exists
+                    effect: NoSchedule
+
+              # Cluster Agent configuration
+              clusterAgent:
+                image:
+                  name: gcr.io/datadoghq/cluster-agent:7.56.0
+                rbac:
+                  create: true
+                replicas: 2
+                priorityClassName: system-cluster-critical
+                resources:
+                  requests:
+                    cpu: 100m
+                    memory: 128Mi
+                  limits:
+                    cpu: 250m
+                    memory: 256Mi

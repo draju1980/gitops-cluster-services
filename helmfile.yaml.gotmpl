@@ -9,9 +9,9 @@ helmfiles:
   - path: releases/argocd.yaml.gotmpl
     values:
       - {{ .Values | toYaml | nindent 8 }}
-  - path: releases/observability.yaml.gotmpl
-    values:
-      - {{ .Values | toYaml | nindent 8 }}
+  # - path: releases/observability.yaml.gotmpl
+  #   values:
+  #     - {{ .Values | toYaml | nindent 8 }}
   - path: releases/datadog.yaml.gotmpl
     values:
       - {{ .Values | toYaml | nindent 8 }}

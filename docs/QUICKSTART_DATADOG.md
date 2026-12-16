@@ -172,7 +172,10 @@ spec:
           value: "1.0"
 ```
 
-The Datadog Agent will automatically inject the tracing libraries.
+The Datadog Agent will automatically inject the tracing libraries for supported languages:
+- Java, Python, JavaScript, PHP, .NET, Ruby, Golang, Rust
+
+Supported languages will be automatically instrumented if the admission controller detects them in your image.
 
 ## Troubleshooting
 

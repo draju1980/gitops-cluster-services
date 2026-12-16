@@ -109,6 +109,76 @@ The DatadogAgent resource includes the following features:
 ### Auto-Scaling
 - **Workload Auto-scaling**: Resource optimization based on metrics
 
+## Language-Specific APM Setup
+
+### Golang Applications
+
+Enable APM for Go apps with automatic library injection:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-go-app
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datadoghq.com/enabled: "true"
+    spec:
+      containers:
+      - name: app
+        image: my-go-app:latest
+        env:
+        - name: DD_ENV
+          value: "dev"
+        - name: DD_SERVICE
+          value: "my-go-app"
+        - name: DD_VERSION
+          value: "1.0.0"
+        - name: DD_TRACE_SAMPLE_RATE
+          value: "1.0"
+```
+
+The Go tracer library (dd-trace-go) will be automatically injected.
+
+### Rust Applications
+
+Enable APM for Rust apps:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-rust-app
+spec:
+  template:
+    metadata:
+      annotations:
+        admission.datadoghq.com/enabled: "true"
+    spec:
+      containers:
+      - name: app
+        image: my-rust-app:latest
+        env:
+        - name: DD_ENV
+          value: "dev"
+        - name: DD_SERVICE
+          value: "my-rust-app"
+        - name: DD_VERSION
+          value: "1.0.0"
+        - name: DD_TRACE_SAMPLE_RATE
+          value: "1.0"
+        - name: DD_AGENT_HOST
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        - name: DD_TRACE_AGENT_PORT
+          value: "8126"
+```
+
+For Rust, ensure your application uses the `datadog` crate and communicates with the Agent via the hostIP.
+
 ## Pod Annotations for Custom Monitoring
 
 Annotate your pods to enable custom integrations:
@@ -168,6 +238,8 @@ Supported languages:
 - PHP
 - .NET
 - Ruby
+- Golang
+- Rust
 
 ## Choosing Between Datadog and Grafana Cloud
 

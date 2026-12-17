@@ -9,9 +9,16 @@ helmfiles:
   - path: releases/argocd.yaml.gotmpl
     values:
       - {{ .Values | toYaml | nindent 8 }}
-  # - path: releases/observability.yaml.gotmpl
-  #   values:
-  #     - {{ .Values | toYaml | nindent 8 }}
+
+  # Conditional Monitoring Solutions
+  {{- if eq (dig "monitoring" "grafanaCloud" "enabled" "false" .Values | toString) "true" }}
+  - path: releases/observability.yaml.gotmpl
+    values:
+      - {{ .Values | toYaml | nindent 8 }}
+  {{- end }}
+
+  {{- if eq (dig "monitoring" "datadog" "enabled" "true" .Values | toString) "true" }}
   - path: releases/datadog.yaml.gotmpl
     values:
       - {{ .Values | toYaml | nindent 8 }}
+  {{- end }}

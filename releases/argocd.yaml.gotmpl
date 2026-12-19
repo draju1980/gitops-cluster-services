@@ -1,6 +1,7 @@
 repositories:
 - name: argoproj
-  url: https://argoproj.github.io/argo-helm
+  url: ghcr.io/argoproj/argo-helm
+  oci: true
 ---
 releases:
   - name: argo-cd
@@ -79,6 +80,7 @@ releases:
   - name: argo-cd-apps-monitor
     namespace: argo-cd
     chart: argoproj/argocd-apps
+    version: 2.0.10
     values:
       - applications:
           argo-cd-apps-monitor:

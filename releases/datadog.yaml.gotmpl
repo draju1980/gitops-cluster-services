@@ -8,7 +8,7 @@ releases:
     namespace: datadog
     forceNamespace: datadog
     chart: datadog/datadog-operator
-    version: 1.5.0  # Update to latest version as needed
+    version: 2.33.0  # Supports modern DatadogAgent v2alpha1 features (apm.instrumentation, otelCollector, asm, autoscaling)
     values:
       - replicaCount: 1
         rbac:
@@ -16,8 +16,6 @@ releases:
         serviceAccount:
           create: true
           name: datadog-operator
-        podSecurityPolicy:
-          create: false
         priorityClassName: system-cluster-critical
         resources:
           requests:
@@ -50,7 +48,7 @@ releases:
               namespace: datadog
             type: Opaque
             stringData:
-              api-key: {{ dig "datadog" "apiKey" "changeme" .Values | quote }}
+              api-key: {{ dig "monitoring" "datadog" "apiKey" (dig "datadog" "apiKey" "changeme" .Values) .Values | quote }}
 
   # DatadogAgent Custom Resource
   # Deploys the full Datadog Agent stack with all features
@@ -67,35 +65,16 @@ releases:
             metadata:
               name: datadog
               namespace: datadog
-              annotations:
-                agent.datadoghq.com/private-action-runner-enabled: "true"
-                agent.datadoghq.com/private-action-runner-split-enabled: "true"
-                agent.datadoghq.com/private-action-runner-configdata: |
-                  private_action_runner:
-                    enabled: true
-                    self_enroll: true
-                    api_key_only_enrollment: true
-                    actions_allowlist:
-                      - com.datadoghq.script.runPredefinedScript
-                cluster-agent.datadoghq.com/private-action-runner-enabled: "true"
-                cluster-agent.datadoghq.com/private-action-runner-configdata: |
-                  private_action_runner:
-                    enabled: true
-                    self_enroll: true
-                    api_key_only_enrollment: true
-                    actions_allowlist:
-                      - com.datadoghq.script.runPredefinedScript
-                agent.datadoghq.com/appsec.injector.enabled: "true"
             spec:
               global:
                 clusterName: {{ .Values.clusterName | default "default" | quote }}
-                site: {{ dig "datadog" "site" "datadoghq.com" .Values | quote }}
+                site: {{ dig "monitoring" "datadog" "site" (dig "datadog" "site" "datadoghq.com" .Values) .Values | quote }}
                 credentials:
                   apiSecret:
                     secretName: datadog-secret
                     keyName: api-key
                 tags:
-                  - "env:{{ .Values.clusterName }}"
+                  - "env:{{ .Values.clusterName | default "dev" }}"
                   - "platform:kubernetes"
 
               features:
@@ -107,10 +86,11 @@ releases:
                 orchestratorExplorer:
                   enabled: true
 
-                # APM Instrumentation - automatic library injection for traces
+                # APM trace collection enabled; Single Step instrumentation disabled (breaks Alpine arm64 containers)
                 apm:
+                  enabled: true
                   instrumentation:
-                    enabled: true
+                    enabled: false
                     targets:
                       - name: default-target
                         ddTraceVersions:
@@ -128,110 +108,72 @@ releases:
                           - name: DD_DATA_STREAMS_ENABLED
                             value: "true"
                           - name: DD_RUM_ENABLED
-                            value: {{ dig "datadog" "rum" "enabled" "false" .Values | quote }}
-                          {{- if dig "datadog" "rum" "applicationId" "" .Values }}
+                            value: {{ dig "monitoring" "datadog" "rum" "enabled" (dig "datadog" "rum" "enabled" "false" .Values) .Values | quote }}
+                          {{- if dig "monitoring" "datadog" "rum" "applicationId" (dig "datadog" "rum" "applicationId" "" .Values) .Values }}
                           - name: DD_RUM_APPLICATION_ID
-                            value: {{ dig "datadog" "rum" "applicationId" "" .Values | quote }}
+                            value: {{ dig "monitoring" "datadog" "rum" "applicationId" (dig "datadog" "rum" "applicationId" "" .Values) .Values | quote }}
                           - name: DD_RUM_CLIENT_TOKEN
-                            value: {{ dig "datadog" "rum" "clientToken" "" .Values | quote }}
+                            value: {{ dig "monitoring" "datadog" "rum" "clientToken" (dig "datadog" "rum" "clientToken" "" .Values) .Values | quote }}
                           - name: DD_RUM_REMOTE_CONFIGURATION_ID
-                            value: {{ dig "datadog" "rum" "remoteConfigId" "" .Values | quote }}
+                            value: {{ dig "monitoring" "datadog" "rum" "remoteConfigId" (dig "datadog" "rum" "remoteConfigId" "" .Values) .Values | quote }}
                           {{- end }}
                           - name: DD_RUM_SITE
-                            value: {{ dig "datadog" "site" "datadoghq.com" .Values | quote }}
+                            value: {{ dig "monitoring" "datadog" "site" (dig "datadog" "site" "datadoghq.com" .Values) .Values | quote }}
 
                 # Log Collection from all containers
                 logCollection:
                   enabled: true
                   containerCollectAll: true
 
-                # OpenTelemetry Collector for receiving traces
+                # OpenTelemetry Collector (disabled for lightweight dev monitoring)
                 otelCollector:
-                  enabled: true
-                  ports:
-                    - containerPort: 4317
-                      hostPort: 4317
-                      name: "otel-grpc"
-                    - containerPort: 4318
-                      hostPort: 4318
-                      name: "otel-http"
+                  enabled: false
 
-                # Application Security Management - threat detection
+                # Security / eBPF features (disabled for lightweight dev monitoring)
                 asm:
                   threats:
-                    enabled: true
-
-                # Cloud Workload Security - runtime threat detection
+                    enabled: false
                 cws:
-                  enabled: true
-
-                # Cloud Security Posture Management - compliance scanning
+                  enabled: false
                 cspm:
-                  enabled: true
-
-                # Software Bill of Materials - vulnerability scanning
+                  enabled: false
                 sbom:
-                  enabled: true
-                  containerImage:
-                    enabled: true
-                  host:
-                    enabled: true
-
-                # Universal Service Monitoring - automatic service dependencies
+                  enabled: false
                 usm:
-                  enabled: true
-
-                # Network Performance Monitoring - network traffic analysis
+                  enabled: false
                 npm:
-                  enabled: true
+                  enabled: false
 
                 # Live Process Collection
                 liveProcessCollection:
                   enabled: true
 
-                # Workload Autoscaling - resource optimization
+                # Workload Autoscaling (disabled for lightweight dev monitoring)
                 autoscaling:
                   workload:
-                    enabled: true
+                    enabled: false
 
                 # Event Collection
                 eventCollection:
                   unbundleEvents: true
 
-              # Agent configuration
-              agent:
-                image:
-                  name: gcr.io/datadoghq/agent:7.56.0
-                rbac:
-                  create: true
-                priorityClassName: system-node-critical
-                resources:
-                  requests:
-                    cpu: 200m
-                    memory: 256Mi
-                  limits:
-                    cpu: 500m
-                    memory: 512Mi
-                tolerations:
-                  - key: node-role.kubernetes.io/control-plane
-                    operator: Exists
-                    effect: NoSchedule
-                  - key: node-role.kubernetes.io/master
-                    operator: Exists
-                    effect: NoSchedule
+                # Disable Agent Data Plane container (enabled by default in operator >= 2.33.0)
+                dataPlane:
+                  enabled: false
 
-              # Cluster Agent configuration
-              clusterAgent:
-                image:
-                  name: gcr.io/datadoghq/cluster-agent:7.56.0
-                rbac:
-                  create: true
-                replicas: 2
-                priorityClassName: system-cluster-critical
-                resources:
-                  requests:
-                    cpu: 100m
-                    memory: 128Mi
-                  limits:
-                    cpu: 250m
-                    memory: 256Mi
+              # Component overrides (v2alpha1 uses spec.override, not spec.agent/spec.clusterAgent)
+              override:
+                nodeAgent:
+                  createRbac: true
+                  priorityClassName: system-node-critical
+                  tolerations:
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+                      effect: NoSchedule
+                    - key: node-role.kubernetes.io/master
+                      operator: Exists
+                      effect: NoSchedule
+                clusterAgent:
+                  createRbac: true
+                  replicas: 1
+                  priorityClassName: system-cluster-critical
